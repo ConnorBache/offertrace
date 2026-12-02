@@ -1,12 +1,13 @@
 import asyncio
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
-from .matching import Offer, evaluate, in_title, requested_quantity, title_conflict, words
+from . import hifiberry
+from .matching import Offer, evaluate, in_title, title_conflict, words
 from .models import CompareRequest, CompareResponse, OfferResult, ProductDetails
-from .providers import AmazonAuth, ProviderError, ProviderHTTP, ShoppingResults, lookup_asin
-from .sweetwater import listing_key, verify
+from .providers import AmazonAuth, ProviderError, ProviderHTTP, ShoppingResults, hifiberry_url, lookup_asin
 
-MAX_RETAILER_CALLS = 6
+MAX_LISTING_LOOKUPS = 4
+MAX_SHIPPING_QUOTES = 2
 
 
 @dataclass(frozen=True)
@@ -35,8 +36,7 @@ def queries(product: ProductDetails) -> list[Query]:
 
 def candidate_key(offer: Offer) -> tuple[str, ...]:
     if offer.product_url:
-        key = listing_key(offer.product_url)
-        return ("sweetwater", key) if key else ("url", offer.product_url)
+        return ("url", offer.product_url)
     if offer.discovery_id:
         return ("card", words(offer.retailer), offer.discovery_id)
     return ("title", words(offer.retailer), words(offer.title))
@@ -54,7 +54,7 @@ def candidate_rank(offer: Offer, product: ProductDetails) -> tuple:
 
 def delivered(result: OfferResult) -> bool:
     return (
-        result.match == "exact" and result.source == "retailer_page"
+        result.match == "exact" and result.source == "retailer_api"
         and result.stock == "in_stock" and result.total_before_tax_cents is not None
         and result.product_url is not None
     )
@@ -68,21 +68,6 @@ def price_order(result: OfferResult) -> tuple:
     )
 
 
-def with_verified_component(
-    offer: Offer, checked: dict[tuple[str, ...], Offer], product: ProductDetails,
-) -> Offer:
-    if not offer.component_key or offer.pack_count == requested_quantity(product):
-        return offer
-    unit = checked.get(("sweetwater", offer.component_key))
-    if (unit is None or unit.pack_count != 1 or unit.condition != "new" or title_conflict(unit)
-            or not offer.brand or words(offer.brand) != words(unit.brand)):
-        return offer
-    return replace(
-        offer, model=offer.model or unit.model, gtins=offer.gtins or unit.gtins,
-        variants=offer.variants or unit.variants, component_confirmed=True,
-    )
-
-
 async def compare(
     request: CompareRequest, http: ProviderHTTP, amazon: AmazonAuth | None,
     *, discovery_configured: bool, fixture: bool = False,
@@ -92,35 +77,89 @@ async def compare(
             "ASIN lookup is not configured. Supply product.upc, product.gtin, "
             "or product.brand and product.model_number. A title can be used for discovery.", 503,
         )
-    if not discovery_configured:
-        raise ProviderError("Live discovery requires SERPAPI_API_KEY on the server.", 503)
     product = request.product
     if product is None:
         assert request.asin is not None and amazon is not None
         product = await lookup_asin(http, amazon, request.asin)
+    catalog_supported = hifiberry.supports_catalog(product)
+    if not discovery_configured and not catalog_supported:
+        raise ProviderError(
+            "Live shopping discovery requires SERPAPI_API_KEY on the server. "
+            "HiFiBerry products can be searched directly by brand and model without a key.", 503,
+        )
 
     shopping = ShoppingResults(http)
     candidates: dict[tuple[str, ...], Offer] = {}
     results: dict[tuple[str, ...], OfferResult] = {}
-    checked: dict[tuple[str, ...], Offer] = {}
-    check_notices: dict[tuple[str, ...], str] = {}
+    packs: dict[tuple[str, ...], hifiberry.Listing] = {}
     attempted: set[tuple[str, ...]] = set()
     warnings: list[str] = []
     searches_succeeded = 0
     last_error = None
+    quotes = 0
 
-    async def check(key: tuple[str, ...]) -> tuple[tuple[str, ...], Offer, str | None]:
+    def evaluate_offer(offer: Offer) -> OfferResult:
+        return evaluate(product, offer, request.amazon_reference_price_cents)
+
+    async def quote(listing: hifiberry.Listing, result: OfferResult) -> OfferResult:
+        nonlocal quotes
+        if not listing.can_quote:
+            return result
+        if quotes >= MAX_SHIPPING_QUOTES:
+            result.reasons.append("The per-request shipping quote limit was reached.")
+            return result
+        quotes += 1
+        try:
+            return evaluate_offer(await hifiberry.quote(http, listing, request.zip_code))
+        except ProviderError as err:
+            warnings.append(str(err))
+            result.reasons.append(str(err))
+            return result
+
+    async def record(listings: list[hifiberry.Listing]) -> None:
+        priced = sorted(listings, key=lambda listing: (
+            listing.offer.item_price_cents is None, listing.offer.item_price_cents or 0,
+        ))
+        for listing in priced:
+            key = candidate_key(listing.offer)
+            if key in results and results[key].source == "retailer_api":
+                continue
+            candidates[key] = listing.offer
+            result = evaluate_offer(listing.offer)
+            if result.match == "exact":
+                result = await quote(listing, result)
+            elif result.match == "pack_size":
+                packs[key] = listing
+            results[key] = result
+
+    async def check(key: tuple[str, ...]) -> hifiberry.Listing | None:
         candidate = candidates[key]
         assert candidate.product_url is not None
         try:
-            confirmed = await verify(http, candidate.product_url, request.zip_code)
+            confirmed = await hifiberry.verify(http, candidate.product_url)
+            if confirmed is not None:
+                return confirmed
+            notice = "HiFiBerry did not return an unambiguous catalog listing for the candidate."
         except ProviderError as err:
-            return key, candidate, str(err)
-        if confirmed is None:
-            return key, candidate, "Sweetwater did not publish an unambiguous product and offer for a candidate."
-        return key, confirmed, None
+            notice = str(err)
+        warnings.append(notice)
+        result = evaluate_offer(candidate)
+        result.reasons.append(notice)
+        results[key] = result
+        return None
 
-    for query in queries(product):
+    if catalog_supported:
+        try:
+            listings = await hifiberry.find(http, product)
+            searches_succeeded += 1
+            await record(listings)
+        except ProviderError as err:
+            last_error = err
+            warnings.append(str(err))
+    if not discovery_configured:
+        warnings.append("Only the HiFiBerry catalog was searched. SerpApi discovery is unconfigured.")
+
+    for query in queries(product) if discovery_configured else ():
         if query.fallback and any(delivered(result) for result in results.values()):
             continue
         try:
@@ -134,34 +173,31 @@ async def compare(
         for offer in found:
             candidates.setdefault(candidate_key(offer), offer)
 
-        pending = [key for key in candidates if key[0] == "sweetwater" and key not in attempted]
+        pending = [
+            key for key, offer in candidates.items()
+            if offer.product_url and hifiberry_url(offer.product_url) and key not in attempted and key not in results
+        ]
         pending.sort(key=lambda key: candidate_rank(candidates[key], product))
         # Keep capacity for stronger candidates discovered in the next query.
-        capacity = MAX_RETAILER_CALLS - len(attempted)
-        limit = capacity if query.fallback else min(3, capacity)
+        capacity = MAX_LISTING_LOOKUPS - len(attempted)
+        limit = capacity if query.fallback else min(2, capacity)
         batch = pending[:limit]
         attempted.update(batch)
-        for key, offer, notice in await asyncio.gather(*(check(key) for key in batch)):
-            checked[key] = offer
-            if notice:
-                warnings.append(notice)
-                check_notices[key] = notice
-        for key, offer in checked.items():
-            result = evaluate(product, with_verified_component(offer, checked, product),
-                              request.amazon_reference_price_cents)
-            if key in check_notices:
-                result.reasons.append(check_notices[key])
-            results[key] = result
+        checked = await asyncio.gather(*(check(key) for key in batch))
+        await record([listing for listing in checked if listing is not None])
 
     if not searches_succeeded and last_error is not None:
         raise last_error
-    if any(key[0] == "sweetwater" and key not in attempted for key in candidates):
-        warnings.append("Some Sweetwater candidates remained unchecked within the per-request verification limit.")
+    if any(offer.product_url and hifiberry_url(offer.product_url) and key not in results
+           for key, offer in candidates.items()):
+        warnings.append("Some HiFiBerry candidates remained unchecked within the per-request verification limit.")
+    for key, listing in packs.items():
+        results[key] = await quote(listing, results[key])
 
     named_links = {(words(offer.retailer), words(offer.title)) for offer in candidates.values() if offer.product_url}
     for key, offer in candidates.items():
         if key not in results and (offer.product_url or (words(offer.retailer), words(offer.title)) not in named_links):
-            results[key] = evaluate(product, offer, request.amazon_reference_price_cents)
+            results[key] = evaluate_offer(offer)
     ordered = sorted(results.values(), key=price_order)
     best = next((result for result in ordered if delivered(result)), None)
     return CompareResponse(

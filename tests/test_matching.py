@@ -17,7 +17,7 @@ def product():
 @pytest.fixture
 def offer():
     return Offer(
-        retailer="Sweetwater", product_url="https://www.sweetwater.com/store/detail/SM58--shure-sm58",
+        retailer="Example Music Shop", product_url="https://music-shop.example/products/shure-sm58",
         title="Shure SM58 Black", observed_at=datetime.now(timezone.utc), verified=True,
         item_price_cents=8000, shipping_cents=0, pack_count=1, stock="in_stock", condition="new",
         gtins=frozenset({gtin_key("0042406051293")}), brand="Shure", model="SM58-LC",

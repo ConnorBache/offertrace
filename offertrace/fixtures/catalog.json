@@ -1,0 +1,32 @@
+[
+  {
+    "id": 1,
+    "name": "HiFiBerry DAC2 HD",
+    "slug": "hifiberry-dac2-hd",
+    "permalink": "https://www.hifiberry.com/shop/boards/hifiberry-dac2-hd/",
+    "sku": "dac2-hd",
+    "global_unique_id": "4260439550699",
+    "type": "simple",
+    "has_options": false,
+    "is_in_stock": true,
+    "is_on_backorder": false,
+    "is_purchasable": true,
+    "prices": {"price": "10900", "currency_code": "USD", "currency_minor_unit": 2},
+    "add_to_cart": {"minimum": 1, "multiple_of": 1}
+  },
+  {
+    "id": 2,
+    "name": "HiFiBerry DAC2 HD (2-pack)",
+    "slug": "example-dac2-hd-2-pack",
+    "permalink": "https://www.hifiberry.com/shop/boards/example-dac2-hd-2-pack/",
+    "sku": "dac2-hd-2pk",
+    "type": "simple",
+    "has_options": false,
+    "is_in_stock": true,
+    "is_on_backorder": false,
+    "is_purchasable": true,
+    "attributes": [{"name": "MPN", "terms": [{"name": "DAC2-HD"}]}],
+    "prices": {"price": "19901", "currency_code": "USD", "currency_minor_unit": 2},
+    "add_to_cart": {"minimum": 1, "multiple_of": 1}
+  }
+]

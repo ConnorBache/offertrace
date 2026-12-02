@@ -1,8 +1,9 @@
 import asyncio
 import json
+import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from time import monotonic
 from typing import Any
@@ -17,17 +18,33 @@ from .models import ProductDetails, gtin_key
 USER_AGENT = "OfferTrace/0.1 (US retail offer comparison)"
 SERPAPI_URL = "https://serpapi.com/search.json"
 MARKETPLACE = "ATVPDKIKX0DER"
-MAX_PROVIDER_CALLS = 17
+MAX_PROVIDER_CALLS = 22
 REQUEST_DEADLINE_SECONDS = 25
 CALL_TIMEOUT_SECONDS = 6
 MAX_RESPONSE_BYTES = 4_000_000
 SHOPPING_LIMIT = 10
 STORE_LOOKUPS_PER_QUERY = 2
-SWEETWATER_HOST = "www.sweetwater.com"
-SWEETWATER_PATH = re.compile(r"/store/detail/([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)--[A-Za-z0-9_-]+/?")
+HIFIBERRY_HOST = "www.hifiberry.com"
+HIFIBERRY_NAME = "HiFiBerry"
+HIFIBERRY_PATH = re.compile(r"/shop/[a-z0-9-]+/([a-z0-9]+(?:-[a-z0-9]+)*)/?")
 TRACKING_PARAMETERS = frozenset({
     "srsltid", "gclid", "gbraid", "wbraid", "msclkid", "fbclid", "cgaa", "irclickid",
 })
+
+
+class _PrivateResponseHeaders(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage().lower()
+        if message.startswith("receive_response_headers.complete") and any(
+            header in message for header in ("cart-token", "set-cookie")
+        ):
+            record.msg = "receive_response_headers.complete"
+            record.args = ()
+        return True
+
+
+for _httpcore_logger in ("httpcore.http11", "httpcore.http2"):
+    logging.getLogger(_httpcore_logger).addFilter(_PrivateResponseHeaders())
 
 
 def utc_now() -> datetime:
@@ -78,14 +95,14 @@ def direct_url(raw: Any) -> str | None:
     return urlunsplit(("https", host, url.path, urlencode(sorted(params)), ""))
 
 
-def sweetwater_url(raw: Any) -> str | None:
+def hifiberry_url(raw: Any) -> str | None:
     url = direct_url(raw)
     if url is None:
         return None
     parts = urlsplit(url)
-    if (parts.hostname in (SWEETWATER_HOST, "sweetwater.com") and not parts.query
-            and SWEETWATER_PATH.fullmatch(parts.path)):
-        return f"https://{SWEETWATER_HOST}{parts.path.rstrip('/')}"
+    if (parts.hostname in (HIFIBERRY_HOST, "hifiberry.com") and not parts.query
+            and HIFIBERRY_PATH.fullmatch(parts.path)):
+        return f"https://{HIFIBERRY_HOST}{parts.path.rstrip('/')}/"
     return None
 
 
@@ -123,7 +140,9 @@ class ProviderHTTP:
     calls: int = 0
     deadline: float = field(default_factory=lambda: monotonic() + REQUEST_DEADLINE_SECONDS)
 
-    async def read(self, provider: str, method: str, url: str, **kwargs: Any) -> bytes:
+    async def request_json(
+        self, provider: str, method: str, url: str, **kwargs: Any,
+    ) -> tuple[Any, httpx.Headers]:
         remaining = self.deadline - monotonic()
         if self.calls >= MAX_PROVIDER_CALLS or remaining <= 0:
             raise ProviderError("The per-request provider limit was reached.", 504)
@@ -140,18 +159,17 @@ class ProviderHTTP:
                         body.extend(chunk)
                         if len(body) > MAX_RESPONSE_BYTES:
                             raise ProviderError(f"{provider} response exceeded the size limit.")
-                    return bytes(body)
+                    try:
+                        return json.loads(body, parse_float=Decimal), response.headers
+                    except (ValueError, RecursionError):
+                        raise ProviderError(f"{provider} returned invalid JSON.") from None
         except (TimeoutError, httpx.TimeoutException):
             raise ProviderError(f"{provider} timed out.", 504) from None
         except (httpx.HTTPError, ValueError):
             raise ProviderError(f"{provider} connection failed.") from None
 
     async def json(self, provider: str, method: str, url: str, **kwargs: Any) -> dict:
-        body = await self.read(provider, method, url, **kwargs)
-        try:
-            data = json.loads(body, parse_float=Decimal)
-        except (ValueError, RecursionError):
-            raise ProviderError(f"{provider} returned invalid JSON.") from None
+        data, _ = await self.request_json(provider, method, url, **kwargs)
         if not isinstance(data, dict):
             raise ProviderError(f"{provider} returned an error or an unexpected response.")
         metadata = data.get("search_metadata")
@@ -184,9 +202,9 @@ def _shopping_offer(row: dict, merchant: Any, observed: datetime) -> Offer | Non
         if re.search(r"(^|\.)(amazon\.[a-z.]+|amzn\.(to|com))$", host):
             return None
     url = direct_url(raw_link)
-    sw_url = sweetwater_url(url)
-    if sw_url or words(retailer).startswith("sweetwater"):
-        retailer = "Sweetwater"
+    supported_url = hifiberry_url(url)
+    if supported_url or words(retailer).startswith("hifiberry"):
+        retailer = HIFIBERRY_NAME
     price_text = text_value(row.get("price"))
     price = None
     if price_text and re.fullmatch(r"(?:US\s*)?\$[0-9,]+(?:\.[0-9]{2})?", price_text):
@@ -196,7 +214,7 @@ def _shopping_offer(row: dict, merchant: Any, observed: datetime) -> Offer | Non
     title = text_value(row.get("title"))
     if not title and not url:
         return None
-    return Offer(retailer, sw_url or url, title, observed, item_price_cents=price,
+    return Offer(retailer, supported_url or url, title, observed, item_price_cents=price,
                  discovery_id=text_value(row.get("product_id")))
 
 
@@ -223,7 +241,7 @@ class ShoppingResults:
 
         # Google's shopping cards often link to Google itself. Expand the most relevant
         # cards to get first-party merchant links from the documented Stores result.
-        ranked = sorted(rows, key=lambda row: not words(text_value(row.get("source"))).startswith("sweetwater"))
+        ranked = sorted(rows, key=lambda row: not words(text_value(row.get("source"))).startswith("hifiberry"))
         lookups = 0
         for row in ranked:
             token = text_value(row.get("immersive_product_page_token"))
@@ -326,16 +344,3 @@ def catalog_product(payload: dict) -> ProductDetails:
         )
     except ValidationError:
         raise ProviderError("The US catalog item lacks usable details. Supply product details directly.", 422) from None
-
-
-def current_price(offer: dict) -> int | None:
-    if offer.get("priceCurrency") != "USD":
-        return None
-    valid_until = text_value(offer.get("priceValidUntil"))
-    if valid_until:
-        try:
-            if date.fromisoformat(valid_until[:10]) < utc_now().date():
-                return None
-        except ValueError:
-            return None
-    return cents(offer.get("price"))

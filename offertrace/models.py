@@ -94,7 +94,7 @@ class OfferResult(BaseModel):
     product_url: str | None
     title: str | None
     match: Match
-    source: Literal["retailer_page", "shopping_search"]
+    source: Literal["retailer_api", "shopping_search"]
     item_price_cents: int | None
     shipping_cents: int | None
     total_before_tax_cents: int | None

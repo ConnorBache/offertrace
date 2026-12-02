@@ -24,7 +24,7 @@ test = ["pytest>=8,<10"]
 include = ["offertrace*"]
 
 [tool.setuptools.package-data]
-offertrace = ["fixtures/*.json", "fixtures/*.html"]
+offertrace = ["fixtures/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

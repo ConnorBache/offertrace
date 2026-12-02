@@ -1,20 +1,20 @@
 {
   "shopping_results": [
     {
-      "title": "Shure SM58 Cardioid Dynamic Vocal Microphone",
-      "source": "Sweetwater",
+      "title": "HiFiBerry DAC2 HD",
+      "source": "HiFiBerry",
       "product_id": "100001",
-      "product_link": "https://www.google.com/search?ibp=oshop&q=Shure+SM58",
-      "immersive_product_page_token": "demo-microphone",
-      "price": "$94.00",
-      "extracted_price": 94
+      "product_link": "https://www.google.com/search?ibp=oshop&q=HiFiBerry+DAC2-HD",
+      "immersive_product_page_token": "demo-dac",
+      "price": "$110.00",
+      "extracted_price": 110
     },
     {
-      "title": "Shure SM58 Cardioid Dynamic Vocal Microphone (2-pack)",
-      "source": "Sweetwater",
-      "product_link": "https://www.sweetwater.com/store/detail/SM58-2pk--shure-sm58-cardioid-dynamic-vocal-microphone-2-pack",
-      "price": "$184.00",
-      "extracted_price": 184
+      "title": "HiFiBerry DAC2 HD (2-pack)",
+      "source": "HiFiBerry",
+      "product_link": "https://www.hifiberry.com/shop/boards/example-dac2-hd-2-pack/",
+      "price": "$200.00",
+      "extracted_price": 200
     }
   ]
 }

@@ -80,8 +80,6 @@ class Offer:
     category: str | None = None
     shipping_reason: str | None = None
     discovery_id: str | None = None
-    component_key: str | None = None
-    component_confirmed: bool = False
     accessory: bool = False
 
 
@@ -112,7 +110,7 @@ def classify(product: ProductDetails, offer: Offer) -> tuple[Match, list[str], b
     identifier = gtin_key(product.identifier) if product.identifier else None
     gtin_match = identifier is not None and identifier in offer.gtins
     if len(offer.gtins) > 1:
-        return "unverified", ["Retailer page publishes multiple distinct GTINs."], False
+        return "unverified", ["Retailer API publishes multiple distinct GTINs."], False
     if identifier and offer.gtins and not gtin_match:
         return "rejected", ["Retailer GTIN differs from the requested GTIN."], False
     if product.brand and offer.brand and words(product.brand) != words(offer.brand):
@@ -126,11 +124,9 @@ def classify(product: ProductDetails, offer: Offer) -> tuple[Match, list[str], b
 
     same_model = bool(product.brand and product.model_number and offer.brand and offer.model)
     if not (gtin_match or same_model):
-        return "unverified", ["Retailer page lacked a matching GTIN or brand and model number."], False
+        return "unverified", ["Retailer API lacked a matching GTIN or brand and model number."], False
     reasons = ["Retailer GTIN matches the requested identifier." if gtin_match
                else "Retailer brand and manufacturer model number match."]
-    if offer.component_confirmed:
-        reasons.append("Retailer identifies the checked single-unit listing as the only product in this pack.")
 
     if product.variant:
         variants = " ".join(offer.variants)
@@ -228,7 +224,7 @@ def evaluate(product: ProductDetails, offer: Offer, reference: int | None) -> Of
         total = offer.item_price_cents + offer.shipping_cents
     return OfferResult(
         retailer=offer.retailer, product_url=offer.product_url, title=offer.title, match=match,
-        source="retailer_page" if offer.verified else "shopping_search",
+        source="retailer_api" if offer.verified else "shopping_search",
         item_price_cents=offer.item_price_cents, shipping_cents=offer.shipping_cents,
         total_before_tax_cents=total, stock=offer.stock, condition=offer.condition,
         pack_count=offer.pack_count, item_unit_price=item_price, observed_at=offer.observed_at,

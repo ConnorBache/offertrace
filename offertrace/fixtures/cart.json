@@ -1,0 +1,14 @@
+{
+  "has_calculated_shipping": true,
+  "needs_shipping": true,
+  "shipping_rates": [
+    {
+      "destination": {"country": "US", "postcode": "10001"},
+      "shipping_rates": [
+        {"method_id": "hifiberry_standard_shipping", "price": "4200", "currency_code": "USD", "currency_minor_unit": 2},
+        {"method_id": "hifiberry_standard_shipping", "price": "3800", "currency_code": "USD", "currency_minor_unit": 2},
+        {"method_id": "local_pickup", "price": "0", "currency_code": "USD", "currency_minor_unit": 2}
+      ]
+    }
+  ]
+}
