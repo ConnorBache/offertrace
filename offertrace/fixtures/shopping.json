@@ -1,0 +1,20 @@
+{
+  "shopping_results": [
+    {
+      "title": "Shure SM58 Cardioid Dynamic Vocal Microphone",
+      "source": "Sweetwater",
+      "product_id": "100001",
+      "product_link": "https://www.google.com/search?ibp=oshop&q=Shure+SM58",
+      "immersive_product_page_token": "demo-microphone",
+      "price": "$94.00",
+      "extracted_price": 94
+    },
+    {
+      "title": "Shure SM58 Cardioid Dynamic Vocal Microphone (2-pack)",
+      "source": "Sweetwater",
+      "product_link": "https://www.sweetwater.com/store/detail/SM58-2pk--shure-sm58-cardioid-dynamic-vocal-microphone-2-pack",
+      "price": "$184.00",
+      "extracted_price": 184
+    }
+  ]
+}
